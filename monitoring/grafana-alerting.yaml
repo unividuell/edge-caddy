@@ -301,8 +301,11 @@ groups:
               conditions:
                 - evaluator: {type: gt, params: [93600]}
 
-      # Traffic burst at the edge: over 500 requests in 5 min and 10x the day's average
-      # 5-min window (288 per day). A crawler, a scan or a sudden audience.
+      # A sudden audience at the edge: over 30 different clients in 5 min. Counts clients
+      # (client_ip, which Caddy cuts to the /24), not requests: a scanner sends hundreds of
+      # requests from one address, and counting requests mailed about one twice a week.
+      # Scans stay quiet now. In the 30 days before 2026-12-15 the most were 11 clients in
+      # 5 min (a scan spread over Azure addresses), the 99th percentile 4.
       - uid: edge-burst
         title: 'Edge: Traffic-Sprung'
         condition: C
@@ -311,7 +314,7 @@ groups:
         execErrState: Error
         labels: {}
         annotations:
-          summary: '{{ $values.A.Value }} Requests in 5 min (sonst {{ printf "%.0f" $values.B.Value }} am Tag)'
+          summary: '{{ $values.A.Value }} verschiedene Clients in 5 min ({{ printf "%.0f" $values.B.Value }} Requests)'
         data:
           - refId: A
             datasourceUid: loki
@@ -319,20 +322,22 @@ groups:
             model:
               refId: A
               queryType: instant
-              expr: sum(count_over_time({service_namespace="edge-caddy", service_name="access-log"}[5m]))
+              expr: count(sum by (ip) (count_over_time({service_namespace="edge-caddy", service_name="access-log"} | json ip="request.client_ip" [5m])))
           - refId: B
             datasourceUid: loki
-            relativeTimeRange: {from: 86400, to: 0}
+            relativeTimeRange: {from: 300, to: 0}
             model:
               refId: B
               queryType: instant
-              expr: sum(count_over_time({service_namespace="edge-caddy", service_name="access-log"}[1d]))
+              expr: sum(count_over_time({service_namespace="edge-caddy", service_name="access-log"}[5m]))
           - refId: C
             datasourceUid: __expr__
             model:
               refId: C
-              type: math
-              expression: '$A > 500 && $A > 10 * $B / 288'
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [30]}
 
       # Caddy could not obtain or renew a certificate. Every one-label site shares the one
       # *.unividuell.org wildcard, so a broken Cloudflare token takes them all down at once —
